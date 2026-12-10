@@ -58,6 +58,23 @@ def index(seed):
 
 def stamp(nt): return str(nt.get("edited") or nt.get("date") or "")
 
+def hist_union(a, b):
+    """Join two lists of edit days ("<ISO time>|a" or "|e"): one entry per day, the later time wins. (10 Dec 2026)"""
+    m = {}
+    for x in list(a or []) + list(b or []):
+        x = str(x or ""); t = x.split("|")[0]; k = t[:10]
+        if len(k) < 10: continue
+        if k not in m or t > m[k].split("|")[0]: m[k] = x
+    return sorted(m.values())
+
+def hist_join(nt, other):
+    """Fold another copy's edit days into nt. Returns 1 when nt changed."""
+    if not isinstance(other, list) or not other: return 0
+    u = hist_union(nt.get("hist"), other)
+    if u != (nt.get("hist") or []):
+        nt["hist"] = u; return 1
+    return 0
+
 def remove(seed, b, ch, v, nid):
     arr = seed[b][ch][v]
     seed[b][ch][v] = [n for n in arr if n.get("id") != nid]
@@ -91,7 +108,7 @@ def main():
 
     head, seed = load_seed(path)
     ix = index(seed)
-    added = updated = removed = unioned = 0
+    added = updated = removed = unioned = hist = 0
 
     # 1. union with another copy of the file (Mac <-> website), by note id. Adds what is missing, and
     #    when both copies hold the same note with different words, the one edited LATER wins — the same
@@ -110,6 +127,7 @@ def main():
                     mine = ix[nt["id"]][3]
                     if nt.get("text") != mine.get("text") and nt.get("edited") and str(nt["edited"]) > stamp(mine):
                         mine["text"] = nt["text"]; mine["edited"] = nt["edited"]; newer += 1
+                    hist += hist_join(mine, nt.get("hist"))
         except Exception as e:
             print("warning: could not read %s (%s)" % (also, e))
 
@@ -122,7 +140,7 @@ def main():
         # (28 Sep 2026) Step 3 (notes deliberately taken out) runs here too, so those do not come
         # back with every publish from Claude's side (27 Oct 2026).
         dropped = drop_removed(path, seed, ix)
-        if unioned or newer or dropped:
+        if unioned or newer or dropped or hist:
             tmp = path + ".tmp"
             io.open(tmp, "w", encoding="utf-8").write(head + json.dumps(seed, ensure_ascii=False, separators=(",", ":")) + ";")
             os.replace(tmp, path)
@@ -139,9 +157,11 @@ def main():
                 b0, ch0, v0, nt = loc
                 if str(r.get("e") or "") > stamp(nt) and nt.get("text") != r["t"]:
                     nt["text"] = r["t"]; nt["edited"] = r["e"]; updated += 1
+                hist += hist_join(nt, r.get("h"))
             else:
                 nt = {"id": nid, "text": r["t"], "date": r.get("d") or "", "src": r.get("s") or "user"}
                 if r.get("e"): nt["edited"] = r["e"]
+                if isinstance(r.get("h"), list) and r["h"]: nt["hist"] = hist_union(None, r["h"])
                 seed.setdefault(b, {}).setdefault(str(r.get("c")), {}).setdefault(str(r.get("v")), []).append(nt)
                 ix[nid] = (b, str(r.get("c")), str(r.get("v")), nt); added += 1
         for nid, ts in x.items():
@@ -158,7 +178,7 @@ def main():
     #    JSON list; anything after a # is a comment. File: data/removed_ids.txt beside the journal.
     dropped = drop_removed(path, seed, ix)
 
-    if added or updated or removed or unioned or newer or dropped:
+    if added or updated or removed or unioned or newer or dropped or hist:
         tmp = path + ".tmp"
         io.open(tmp, "w", encoding="utf-8").write(head + json.dumps(seed, ensure_ascii=False, separators=(",", ":")) + ";")
         os.replace(tmp, path)
