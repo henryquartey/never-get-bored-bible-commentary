@@ -484,6 +484,9 @@ body:not(.legacy) .overlay.kb .modal .mf{padding:10px 18px;margin-top:8px}
  body:not(.legacy) #overlay .modal textarea{flex:1 1 auto;min-height:120px;resize:none;background:var(--panel);overscroll-behavior:contain}
  body:not(.legacy) #overlay.kb .modal textarea{min-height:72px}
  body:not(.legacy) #overlay.kb .ed-opts .ed-hint{display:none}
+ /* 1.2.118: while the keyboard is up, the writing gets the room — colour and Auto-correct come back when it closes */
+ body:not(.legacy) #overlay.kb .ed-colours,body:not(.legacy) #overlay.kb .ed-opts{display:none}
+ body:not(.legacy) #overlay.kb[data-kb="guess"] .modal .mf{padding-top:calc(env(safe-area-inset-top,0px) + 8px)}
  body:not(.legacy):has(#overlay.show) #reader{overflow:hidden}
 }
 body:not(.legacy) #overlay .mf #edDelete{order:1}
@@ -1823,7 +1826,7 @@ body:not(.legacy) .ptitle.acr{font-style:normal;font-weight:700;letter-spacing:.
 /* ---------- State ---------- */
 const LS_KEY='henry_bible_commentary_v1';
 const LS_PREFS='henry_bible_prefs_v1';
-const BUILD={v:'1.2.117', date:'10 Dec 2026'};
+const BUILD={v:'1.2.118', date:'28 Dec 2026'};
 var _themeMode='auto';   // 'auto' follows the device · 'light' · 'dark'
 const BLOG_URL='https://www.getwordwisdom.com/';
 const OWNER_KEY='niiokai';
@@ -5484,22 +5487,45 @@ function _predPick(btn){ const bar=btn.parentElement, ta=bar&&bar._ta; if(!ta) r
       if(sy&&el.scrollHeight>el.clientHeight+1){
         if((dy>0&&el.scrollTop>0)||(dy<0&&el.scrollTop+el.clientHeight<el.scrollHeight-1)) return; } }
     e.preventDefault(); }catch(x){} },{passive:false}); })();
-function _kbFit(){ try{ const ov=document.getElementById('overlay'), vv=window.visualViewport; if(!ov||!vv) return;
+/* 1.2.118: after the note box shrinks, scroll inside it so the line you are typing stays in view */
+function _kbCaret(ta){ try{ const cs=getComputedStyle(ta), lh=parseFloat(cs.lineHeight)||22, c=ta.selectionEnd;
+  if(c>=ta.value.length){ ta.scrollTop=ta.scrollHeight; return; }
+  const m=document.createElement('div'); ['fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','paddingTop','paddingLeft','paddingRight','boxSizing','wordSpacing'].forEach(k=>m.style[k]=cs[k]);
+  m.style.cssText+=';position:absolute;visibility:hidden;left:-9999px;top:0;border:0;white-space:pre-wrap;overflow-wrap:break-word;width:'+ta.clientWidth+'px';
+  m.textContent=ta.value.slice(0,c); const sp=document.createElement('span'); sp.textContent='\u200b'; m.appendChild(sp); document.body.appendChild(m);
+  const y=sp.offsetTop; m.remove();
+  if(y+lh>ta.scrollTop+ta.clientHeight-4) ta.scrollTop=y+lh-ta.clientHeight+8; else if(y<ta.scrollTop) ta.scrollTop=Math.max(0,y-8); }catch(e){} }
+/* 1.2.118: where is the keyboard? Some iPhones (home-screen app) never report it, so there are three ways to find it. */
+let _kbMax=0, _kbMaxW=0, _kbGuess=false, _kbGuessT=null;
+function _kbTyping(){ const a=document.activeElement; return !!(a&&(a.id==='edText'||(a.classList&&a.classList.contains('inline-ed')))); }
+function _kbVis(){ const vv=window.visualViewport, ih=window.innerHeight, iw=window.innerWidth;
+  const h=vv?vv.height:ih, top=vv?vv.offsetTop:0;
+  if(iw!==_kbMaxW){ _kbMaxW=iw; _kbMax=0; }                          /* turned sideways: start again */
+  if(!_kbTyping()) _kbMax=Math.max(_kbMax,ih,h); else if(!_kbMax) _kbMax=ih;
+  if(ih-h>120||_kbMax-h>120) return {kb:true,top:top,h:h,how:'seen'};
+  const phone=window.matchMedia('(max-width:640px)').matches&&window.matchMedia('(pointer:coarse)').matches;
+  if(_kbGuess&&phone&&_kbTyping()) return {kb:true,top:0,h:Math.round(_kbMax*(_kbMax>iw?0.55:0.42)),how:'guess'};
+  return {kb:false,top:top,h:h}; }
+function _kbFit(){ try{ const ov=document.getElementById('overlay'); if(!ov) return; const vv=_kbVis();
   const md=ov.querySelector('.modal'), phone=window.matchMedia('(max-width:640px)').matches;
   const clear=()=>{ if(ov.classList.contains('kb')){ ov.classList.remove('kb'); ov.style.top=ov.style.height=ov.style.bottom=''; if(md) md.style.height=md.style.maxHeight=''; } };
-  const legacy=document.body.classList.contains('legacy'), kb=window.innerHeight-vv.height>120, a=document.activeElement;
+  const legacy=document.body.classList.contains('legacy'), kb=vv.kb, a=document.activeElement;
   if(legacy||!kb){ clear(); return; }
-  const bottom=vv.offsetTop+vv.height;
-  if(ov.classList.contains('show')){ ov.classList.add('kb'); ov.style.top=vv.offsetTop+'px';
+  const bottom=vv.top+vv.h; ov.dataset.kb=vv.how||'';
+  if(ov.classList.contains('show')){ ov.classList.add('kb'); ov.style.top=vv.top+'px';
     /* 1.2.110 phone: the screen reaches the bottom (nothing behind shows through the keyboard); the note itself fits above the keyboard */
-    if(phone&&md){ ov.style.bottom='0'; ov.style.height='auto'; md.style.height=md.style.maxHeight=vv.height+'px'; }
-    else { ov.style.bottom='auto'; ov.style.height=vv.height+'px'; if(md) md.style.height=md.style.maxHeight=''; }
+    if(phone&&md){ ov.style.bottom='0'; ov.style.height='auto'; md.style.height=md.style.maxHeight=vv.h+'px'; }
+    else { ov.style.bottom='auto'; ov.style.height=vv.h+'px'; if(md) md.style.height=md.style.maxHeight=''; }
     const ta=document.getElementById('edText'), bar=document.getElementById('edPred'), mb=ta&&ta.closest('.mb');
+    if(ta&&a===ta) _kbCaret(ta);
     if(mb&&bar&&a===ta){ const mr=mb.getBoundingClientRect(), br=bar.getBoundingClientRect(); if(br.bottom>mr.bottom-4) mb.scrollTop+=br.bottom-mr.bottom+6; } return; }
   clear();
   if(a&&a.classList&&a.classList.contains('inline-ed')){ const bar=_predBarFor(a), r=document.getElementById('reader'); if(bar&&r){ const br=bar.getBoundingClientRect(); if(br.bottom>bottom-6) r.scrollTop+=br.bottom-bottom+10; } } }catch(e){} }
 (function(){ const vv=window.visualViewport; if(vv){ vv.addEventListener('resize',_kbFit); vv.addEventListener('scroll',_kbFit); }
-  document.addEventListener('focusin',()=>setTimeout(_kbFit,60)); document.addEventListener('focusout',()=>setTimeout(_kbFit,60)); })();
+  document.addEventListener('focusin',()=>{ setTimeout(_kbFit,60);
+    clearTimeout(_kbGuessT); if(_kbTyping()) _kbGuessT=setTimeout(()=>{ if(_kbTyping()&&!document.body.classList.contains('legacy')){ _kbGuess=true; _kbFit(); } },500); });
+  document.addEventListener('focusout',()=>setTimeout(()=>{ if(!_kbTyping()){ clearTimeout(_kbGuessT); _kbGuess=false; } _kbFit(); },60));
+  window.addEventListener('orientationchange',()=>{ _kbMax=0; setTimeout(_kbFit,300); }); })();
 document.addEventListener('selectionchange',()=>{ const a=document.activeElement; if(a&&(a.id==='edText'||(a.classList&&a.classList.contains('inline-ed')))) _predUpdate(a); });
 /* ---- light punctuation (only while Auto-correct is ticked) ---- */
 /* does this sentence clearly ask something? ("What had he…", "Why did…", "Did he…", "Was it…") */
